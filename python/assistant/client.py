@@ -23,6 +23,13 @@ def image_data_url(data: bytes, mime: str) -> str:
     return f"data:{mime};base64,{encoded}"
 
 
+def _with_tier(payload: dict[str, Any], service_tier: str) -> dict[str, Any]:
+    tier = service_tier.strip()
+    if tier:
+        payload["service_tier"] = tier
+    return payload
+
+
 def build_analyze_request(
     *,
     model: str,
@@ -32,11 +39,13 @@ def build_analyze_request(
     detail: str,
     max_output_tokens: int,
     tools: list[dict[str, Any]] | None = None,
+    reasoning: dict[str, str] | None = None,
+    service_tier: str = "",
 ) -> dict[str, Any]:
     payload: dict[str, Any] = {
         "model": model,
         "instructions": instructions,
-        "reasoning": research_reasoning(),
+        "reasoning": reasoning or research_reasoning(),
         "max_output_tokens": max_output_tokens,
         "input": [
             {
@@ -54,7 +63,7 @@ def build_analyze_request(
     }
     if tools:
         payload["tools"] = tools
-    return payload
+    return _with_tier(payload, service_tier)
 
 
 def build_followup_request(
@@ -65,11 +74,13 @@ def build_followup_request(
     max_output_tokens: int,
     previous_response_id: str = "",
     tools: list[dict[str, Any]] | None = None,
+    reasoning: dict[str, str] | None = None,
+    service_tier: str = "",
 ) -> dict[str, Any]:
     payload: dict[str, Any] = {
         "model": model,
         "instructions": instructions,
-        "reasoning": research_reasoning(),
+        "reasoning": reasoning or research_reasoning(),
         "max_output_tokens": max_output_tokens,
         "input": text,
     }
@@ -78,7 +89,7 @@ def build_followup_request(
         payload["previous_response_id"] = continued
     if tools:
         payload["tools"] = tools
-    return payload
+    return _with_tier(payload, service_tier)
 
 
 CONTINUE_IMAGE_PROMPT = (
@@ -116,11 +127,13 @@ def build_continue_image_request(
     detail: str,
     max_output_tokens: int,
     tools: list[dict[str, Any]] | None = None,
+    reasoning: dict[str, str] | None = None,
+    service_tier: str = "",
 ) -> dict[str, Any]:
     payload: dict[str, Any] = {
         "model": model,
         "instructions": instructions,
-        "reasoning": research_reasoning(),
+        "reasoning": reasoning or research_reasoning(),
         "previous_response_id": previous_response_id,
         "max_output_tokens": max_output_tokens,
         "input": [
@@ -139,7 +152,7 @@ def build_continue_image_request(
     }
     if tools:
         payload["tools"] = tools
-    return payload
+    return _with_tier(payload, service_tier)
 
 
 def build_connection_request(*, model: str, max_output_tokens: int = 16) -> dict[str, Any]:
@@ -315,17 +328,18 @@ def complete_with_tools(
         identifier = response_id(response)
         if not identifier:
             raise AssistantError("bad_response", EMPTY_RESPONSE_MESSAGE)
-        response = create_response(
-            client,
-            {
-                "model": payload["model"],
-                "previous_response_id": identifier,
-                "reasoning": payload.get("reasoning") or research_reasoning(),
-                "input": outputs,
-                "tools": payload.get("tools") or [],
-                "max_output_tokens": payload["max_output_tokens"],
-            },
-        )
+        followup: dict[str, Any] = {
+            "model": payload["model"],
+            "previous_response_id": identifier,
+            "reasoning": payload.get("reasoning") or research_reasoning(),
+            "input": outputs,
+            "tools": payload.get("tools") or [],
+            "max_output_tokens": payload["max_output_tokens"],
+        }
+        tier = payload.get("service_tier")
+        if isinstance(tier, str) and tier.strip():
+            followup["service_tier"] = tier.strip()
+        response = create_response(client, followup)
     raise AssistantError(
         "bad_response",
         "The assistant used class files too many times without finishing. Try the question again.",

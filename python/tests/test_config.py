@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from assistant.config import CHAT_MODELS, DEFAULTS, SYSTEM_INSTRUCTION, load_config, merge_dict, selected_model
+from assistant.config import CHAT_MODELS, DEFAULTS, FAST_MODEL, SYSTEM_INSTRUCTION, choice_runtime, load_config, merge_dict, selected_model
 from assistant.errors import AssistantError
 
 
@@ -31,6 +31,14 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(selected_model("gpt-6-luna", ""), "gpt-6-luna")
         self.assertEqual(selected_model("gpt-6-astra", "gpt-4"), "gpt-6-astra")
         self.assertEqual(selected_model("not-a-model", None), "gpt-6-astra")
+        model, reasoning, tier = choice_runtime("gpt-6-astra", "fast")
+        self.assertEqual(model, FAST_MODEL)
+        self.assertEqual(reasoning, {"effort": "low"})
+        self.assertEqual(tier, "fast")
+        model, reasoning, tier = choice_runtime("gpt-6-luna", "")
+        self.assertEqual(model, "gpt-6-luna")
+        self.assertEqual(reasoning, {"effort": "high"})
+        self.assertEqual(tier, "")
 
     def test_missing_file_uses_defaults(self) -> None:
         missing = Path(tempfile.gettempdir()) / "mac-ai-assistant-missing-config.json"

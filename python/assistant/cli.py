@@ -17,7 +17,7 @@ from assistant.classes import (
 )
 from assistant.library import serve_library
 from assistant.writing import WRITING_GUIDANCE, like_me_prompt, read_my_writing, writing_summary, writing_tools
-from assistant.config import load_config, selected_model
+from assistant.config import choice_runtime, load_config
 from assistant.errors import AssistantError, sanitize
 from assistant.images import prepare_image
 from assistant.ocr import read_image
@@ -86,7 +86,7 @@ def analyze(
     model: str | None = None,
 ) -> dict[str, Any]:
     config = load_config(config_path)
-    chosen = selected_model(config["model"], model)
+    chosen, reasoning, service_tier = choice_runtime(config["model"], model)
     data, mime = prepare_image(
         image,
         max_edge=config["image_max_edge"],
@@ -116,6 +116,8 @@ def analyze(
             detail=config["image_detail"],
             max_output_tokens=output_tokens,
             tools=tools,
+            reasoning=reasoning,
+            service_tier=service_tier,
         )
     else:
         payload = api.build_analyze_request(
@@ -126,6 +128,8 @@ def analyze(
             detail=config["image_detail"],
             max_output_tokens=output_tokens,
             tools=tools,
+            reasoning=reasoning,
+            service_tier=service_tier,
         )
     if workspace is None:
         text, response_id = api.complete(openai_client, payload)
@@ -144,7 +148,7 @@ def followup(
     if not text.strip():
         raise AssistantError("bad_request", "Enter a message first.")
     config = load_config(config_path)
-    chosen = selected_model(config["model"], model)
+    chosen, reasoning, service_tier = choice_runtime(config["model"], model)
     workspace = _class_workspace(config)
     message = text.strip()
     if like_me:
@@ -160,6 +164,8 @@ def followup(
         text=message,
         max_output_tokens=output_tokens,
         tools=tools,
+        reasoning=reasoning,
+        service_tier=service_tier,
     )
     if workspace is None:
         answer, response_id = api.complete(openai_client, payload)

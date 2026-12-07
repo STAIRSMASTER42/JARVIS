@@ -65,6 +65,8 @@ DEFAULTS: dict[str, Any] = {
 }
 
 CHAT_MODELS = ("gpt-6-astra", "gpt-6.1-sol", "gpt-6-luna")
+FAST_CHOICE = "fast"
+FAST_MODEL = "gpt-6.1-terra"
 
 _MODIFIERS = {"ctrl", "alt", "cmd", "shift"}
 _DETAILS = {"low", "high", "auto", "original"}
@@ -78,6 +80,13 @@ def selected_model(configured: str, override: str | None = None) -> str:
     if configured in CHAT_MODELS:
         return configured
     return CHAT_MODELS[0]
+
+
+def choice_runtime(configured: str, override: str | None = None) -> tuple[str, dict[str, str], str]:
+    """Fast is a medium vision model with short reasoning and fast processing."""
+    if (override or "").strip() == FAST_CHOICE:
+        return FAST_MODEL, {"effort": "low"}, "fast"
+    return selected_model(configured, override), {"effort": "high"}, ""
 
 
 def default_config_path() -> Path:
