@@ -15,6 +15,14 @@ from assistant.classes import (
     resolved_classes_dir,
     with_class_context,
 )
+from assistant.human import (
+    CHAT2_INSTRUCTIONS,
+    HUMAN_OUTPUT_TOKENS,
+    HUMAN_GUIDANCE,
+    human_prompt,
+    search_prompt,
+    transcript_sample,
+)
 from assistant.library import serve_library
 from assistant.config import choice_runtime, load_config
 from assistant.errors import AssistantError, sanitize
@@ -72,6 +80,64 @@ def _finish(text: str, response_id: str, workspace: ClassWorkspace | None) -> di
     return {"ok": True, "text": text, "response_id": response_id}
 
 
+def _podcast_transcript(
+    *,
+    config: dict[str, Any],
+    openai_client: Any,
+    chosen: str,
+    reasoning: dict[str, str],
+    service_tier: str,
+    conversation_text: str,
+    previous_id: str = "",
+    data_url: str = "",
+) -> str:
+    """CHAT2: a background request that finds and returns a podcast transcript."""
+    prompt = search_prompt(conversation_text)
+    tools = [api.web_search_tool()]
+    continued = previous_id.strip()
+    if data_url:
+        if continued:
+            payload = api.build_continue_image_request(
+                model=chosen,
+                instructions=CHAT2_INSTRUCTIONS,
+                previous_response_id=continued,
+                prompt=prompt,
+                data_url=data_url,
+                detail=config["image_detail"],
+                max_output_tokens=HUMAN_OUTPUT_TOKENS,
+                tools=tools,
+                reasoning=reasoning,
+                service_tier=service_tier,
+            )
+        else:
+            payload = api.build_analyze_request(
+                model=chosen,
+                instructions=CHAT2_INSTRUCTIONS,
+                prompt=prompt,
+                data_url=data_url,
+                detail=config["image_detail"],
+                max_output_tokens=HUMAN_OUTPUT_TOKENS,
+                tools=tools,
+                reasoning=reasoning,
+                service_tier=service_tier,
+            )
+    else:
+        payload = api.build_followup_request(
+            model=chosen,
+            instructions=CHAT2_INSTRUCTIONS,
+            previous_response_id=continued,
+            text=prompt,
+            max_output_tokens=HUMAN_OUTPUT_TOKENS,
+            tools=tools,
+            reasoning=reasoning,
+            service_tier=service_tier,
+        )
+    text, _chat2_id = api.complete(openai_client, payload)
+    if "\n\nSources:\n" in text:
+        text = text.split("\n\nSources:\n", 1)[0]
+    return transcript_sample(text)
+
+
 def analyze(
     image: Path,
     config_path: Path | None,
@@ -79,6 +145,7 @@ def analyze(
     previous_id: str | None = None,
     note: str = "",
     model: str | None = None,
+    human: bool = False,
 ) -> dict[str, Any]:
     config = load_config(config_path)
     chosen, reasoning, service_tier = choice_runtime(config["model"], model)
@@ -99,6 +166,19 @@ def analyze(
         prompt = api.continue_image_prompt(note)
     else:
         prompt = api.analyze_prompt(config["user_prompt"], note)
+    if human:
+        transcript = _podcast_transcript(
+            config=config,
+            openai_client=openai_client,
+            chosen=chosen,
+            reasoning=reasoning,
+            service_tier=service_tier,
+            conversation_text=note,
+            previous_id=continued,
+            data_url=data_url,
+        )
+        prompt = human_prompt(prompt, transcript)
+        instructions = instructions.rstrip() + "\n\n" + HUMAN_GUIDANCE
     if continued:
         payload = api.build_continue_image_request(
             model=chosen,
@@ -136,6 +216,7 @@ def followup(
     text: str,
     config_path: Path | None,
     model: str | None = None,
+    human: bool = False,
 ) -> dict[str, Any]:
     if not text.strip():
         raise AssistantError("bad_request", "Enter a message first.")
@@ -147,10 +228,23 @@ def followup(
     output_tokens = max(config["max_output_tokens"], CLASS_OUTPUT_TOKENS)
     api_key = resolve_api_key()
     openai_client = api.make_client(api_key, max(config["timeout_seconds"], 300))
+    continued = previous_id.strip() if previous_id else ""
+    if human:
+        transcript = _podcast_transcript(
+            config=config,
+            openai_client=openai_client,
+            chosen=chosen,
+            reasoning=reasoning,
+            service_tier=service_tier,
+            conversation_text=message,
+            previous_id=continued,
+        )
+        message = human_prompt(message, transcript)
+        instructions = instructions.rstrip() + "\n\n" + HUMAN_GUIDANCE
     payload = api.build_followup_request(
         model=chosen,
         instructions=instructions,
-        previous_response_id=previous_id.strip() if previous_id else "",
+        previous_response_id=continued,
         text=message,
         max_output_tokens=output_tokens,
         tools=tools,
@@ -206,6 +300,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Text from the popup to include with another screenshot",
     )
     analyze_parser.add_argument("--model", default="")
+    analyze_parser.add_argument("--human", action="store_true")
     analyze_parser.add_argument("--config", help="Path to config.json")
     analyze_parser.add_argument(
         "--keep-image",
@@ -217,6 +312,7 @@ def build_parser() -> argparse.ArgumentParser:
     follow_parser.add_argument("--previous-id", default="")
     follow_parser.add_argument("--text", required=True)
     follow_parser.add_argument("--model", default="")
+    follow_parser.add_argument("--human", action="store_true")
     follow_parser.add_argument("--config")
 
     ocr_parser = subparsers.add_parser("ocr", help="Read text from a screenshot and delete it")
@@ -282,9 +378,10 @@ def main(argv: list[str] | None = None) -> int:
                 args.previous_id,
                 args.text,
                 args.model,
+                args.human,
             )
         elif args.command == "followup":
-            payload = followup(args.previous_id, args.text, config_path, args.model)
+            payload = followup(args.previous_id, args.text, config_path, args.model, args.human)
         elif args.command == "ocr":
             payload = ocr(Path(args.image))
         elif args.command == "test-connection":

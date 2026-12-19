@@ -83,7 +83,9 @@ The window opens without taking a screenshot. Press **Add screenshot** when you 
 
 Pressing the shortcut again while a request is running does not start a second request.
 
-Type in the box and press Return to talk to Jarvis. **Write like me** is a switch. Turn it on, then **Send** or **Add screenshot** includes your My writing file and tells Jarvis to write in that style and tone. Turn it off to send a normal message. A screenshot is optional. **Add screenshot** captures the display and keeps this conversation, so a later page or question stays in the same context. Text in the box is sent with that screenshot. Closing the panel ends the session.
+Type in the box and press Return to talk to Jarvis. A screenshot is optional. **Add screenshot** captures the display and keeps this conversation, so a later page or question stays in the same context. Text in the box is sent with that screenshot. Closing the panel ends the session.
+
+**Human** is a switch in the top bar, next to **Classes** and **Add screenshot**. Turn it on, then send a message such as “Write this essay.” The click turns the button into **Human on**. Jarvis then starts a second chat in the background, asks it to find a conversational, goofy podcast on the topic of this conversation, strips timestamps and speaker names from the transcript, and sends your original message with the first 2000 words of that text. The draft is told to copy that sample’s wording, rhythm, fillers, jokes, asides, and transitions, and not to clean it up into formal essay English. The popup still shows only what you typed.
 
 ### Quit or disable
 
@@ -132,8 +134,6 @@ On a quiz or assignment, Jarvis answers the question and uses the matching class
 
 **Classes** in the popup opens a page in your browser. **To-do** lists assignments from every class. Filter it to what is due in 1, 7, 30, or 90 days. **Done** on an assignment marks it finished and takes it off the to-do list. **Undo** puts it back. Due dates need to be calendar dates, such as 2026-10-15. Pick a class, then **Notes**, to read the class notes and the notes from each assignment. **Class files** on a class are for anything that is not tied to one assignment, such as a syllabus. Use **Add file** on an assignment to attach a source for that assignment only. Jarvis can read text, PDF, and Word files, and it can see the names of other files you add.
 
-**My writing** on that page is not a class. Add your own writing there. **Delete all writing** clears that file so you can start over. When you ask Jarvis to write like you, it reads that file and matches your voice. Jarvis cannot add to it or delete it.
-
 Open a class to see its **Practice tests**. Ask Jarvis for one, and name it, for example Unit 1 or Midterm. A class can have several. Each test uses multiple choice, true/false, and select-all questions. Jarvis writes them from that class's notes and sources.
 
 Those file contents are sent to OpenAI only as part of a request you start, the same as the screenshot. Set `classes_enabled` to `false` to turn this off.
@@ -178,5 +178,6 @@ The popup, global shortcut, Screen Recording prompt, and login item were not exe
 - A follow-up refers to the same screen
 - The shortcut opens the panel and does not capture the screen
 - **Add screenshot** captures the display under the pointer
+- **Human** sits in the top bar with **Classes** and **Add screenshot**, and turns on the podcast-style draft
 - Closing the panel ends the session
 - `scripts/quit.sh` removes the AI menu until you reload Hammerspoon

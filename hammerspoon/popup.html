@@ -175,12 +175,17 @@
     border-top: 1px solid var(--line);
     padding: 8px;
   }
-  #classes, #again, #ocr, #copy, #model {
+  #classes, #again, #ocr, #copy, #model, #human {
     border: 1px solid var(--line);
     background: var(--card);
     color: var(--text);
     border-radius: 8px;
     padding: 5px 8px;
+  }
+  #human.on {
+    background: var(--accent);
+    color: white;
+    border-color: transparent;
   }
   form {
     display: flex;
@@ -216,6 +221,7 @@
     <div class="topbar">
       <button id="classes" type="button">Classes</button>
       <button id="again" type="button">Add screenshot</button>
+      <button id="human" type="button" aria-pressed="false">Human</button>
       <button id="ocr" type="button">Copy text</button>
       <button id="copy" type="button">Copy</button>
       <button id="model" type="button" data-model="gpt-6-astra">GPT-6 Astra</button>
@@ -240,7 +246,9 @@
     const again = document.getElementById("again");
     const ocr = document.getElementById("ocr");
     const classes = document.getElementById("classes");
+    const human = document.getElementById("human");
     const modelButton = document.getElementById("model");
+    let humanOn = false;
     const models = [
       { id: "gpt-6-astra", label: "GPT-6 Astra" },
       { id: "gpt-6.1-sol", label: "GPT-6.1 Sol" },
@@ -444,9 +452,11 @@
       send.disabled = busy;
       again.disabled = busy;
       ocr.disabled = busy;
+      human.disabled = busy;
       modelButton.disabled = busy;
       if (busy) {
-        status.innerHTML = '<span class="spinner"></span><span>Asking OpenAI…</span>';
+        const label = humanOn ? "Finding a podcast…" : "Asking OpenAI…";
+        status.innerHTML = '<span class="spinner"></span><span>' + label + "</span>";
       }
     }
 
@@ -512,7 +522,7 @@
       if (!text || question.disabled) return;
       question.value = "";
       fitQuestion();
-      post({ action: "followup", text: text, model: currentModel().id });
+      post({ action: "followup", text: text, model: currentModel().id, human: humanOn });
     }
 
     document.getElementById("followup").addEventListener("submit", (event) => {
@@ -535,7 +545,15 @@
 
     again.addEventListener("click", () => {
       if (again.disabled) return;
-      post({ action: "again", text: question.value.trim(), model: currentModel().id });
+      post({ action: "again", text: question.value.trim(), model: currentModel().id, human: humanOn });
+    });
+
+    human.addEventListener("click", () => {
+      if (human.disabled) return;
+      humanOn = !humanOn;
+      human.classList.toggle("on", humanOn);
+      human.setAttribute("aria-pressed", humanOn ? "true" : "false");
+      human.textContent = humanOn ? "Human on" : "Human";
     });
 
     modelButton.addEventListener("click", () => {

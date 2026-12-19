@@ -37,6 +37,14 @@ class CliTests(unittest.TestCase):
         self.assertNotIn("sk-", completed.stdout)
         self.assertEqual(completed.returncode, 1)
 
+    def test_human_flag_is_accepted(self) -> None:
+        follow = run_module("followup", "--help")
+        analyze = run_module("analyze", "--help")
+        self.assertEqual(follow.returncode, 0)
+        self.assertEqual(analyze.returncode, 0)
+        self.assertIn("--human", follow.stdout)
+        self.assertIn("--human", analyze.stdout)
+
     def test_empty_followup_is_json(self) -> None:
         completed = run_module(
             "followup",

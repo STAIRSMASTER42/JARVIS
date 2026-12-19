@@ -300,9 +300,9 @@ local function onWebMessage(message)
     hs.pasteboard.setContents(tostring(body.text or ""))
     callJS("flash", "Copied.")
   elseif body.action == "followup" then
-    M.followup(tostring(body.text or ""), body.model)
+    M.followup(tostring(body.text or ""), body.model, body.human == true)
   elseif body.action == "again" then
-    M.captureAgain(tostring(body.text or ""), body.model)
+    M.captureAgain(tostring(body.text or ""), body.model, body.human == true)
   elseif body.action == "library" then
     M.openLibrary()
   elseif body.action == "ocr" then
@@ -776,7 +776,7 @@ function M.copyText()
   end
 end
 
-function M.captureAgain(note, model)
+function M.captureAgain(note, model, human)
   if state.busy then
     callJS("flash", "A request is already running.")
     return
@@ -824,6 +824,9 @@ function M.captureAgain(note, model)
       table.insert(args, note)
     end
     appendModel(args, model)
+    if human then
+      table.insert(args, "--human")
+    end
     local shown, showErr = pcall(function()
       if previousId then
         ensurePopup(state.screen)
@@ -852,7 +855,7 @@ function M.captureAgain(note, model)
   end
 end
 
-function M.followup(text, model)
+function M.followup(text, model, human)
   text = (text or ""):gsub("^%s+", ""):gsub("%s+$", "")
   if text == "" then
     return
@@ -873,6 +876,9 @@ function M.followup(text, model)
     CONFIG_PATH,
   }
   appendModel(args, model)
+  if human then
+    table.insert(args, "--human")
+  end
   if state.responseId and state.responseId ~= "" then
     table.insert(args, "--previous-id")
     table.insert(args, state.responseId)
