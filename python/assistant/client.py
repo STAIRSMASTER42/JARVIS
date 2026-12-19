@@ -5,7 +5,6 @@ from collections.abc import Callable
 from typing import Any
 
 from assistant.errors import EMPTY_RESPONSE_MESSAGE, AssistantError, map_exception
-from assistant.writing import _MAX_CHARS as _WRITING_MAX_CHARS
 
 
 def research_reasoning() -> dict[str, str]:
@@ -317,7 +316,7 @@ def complete_with_tools(
             result = execute(call["name"], call["arguments"])
             if not isinstance(result, str):
                 result = str(result)
-            limit = _WRITING_MAX_CHARS if call["name"] == "read_my_writing" else 12_000
+            limit = 120_000 if call["name"] == "read_class_file" else 12_000
             outputs.append(
                 {
                     "type": "function_call_output",

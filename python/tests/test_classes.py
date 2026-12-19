@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import tempfile
 import unittest
@@ -11,6 +13,7 @@ from assistant.classes import (
     add_course,
     append_change_note,
     catalog,
+    read_document,
     resolve_class_file,
     resolved_classes_dir,
     save_source,
@@ -203,6 +206,26 @@ class ClassFileTests(unittest.TestCase):
             self.assertFalse((root.parent / "slides.png").exists())
             with self.assertRaises(AssistantError):
                 save_source(root, "history", "paper", "", b"data")
+
+    def test_pdf_warnings_stay_out_of_the_reply(self) -> None:
+        article = (
+            Path.home()
+            / "Documents"
+            / "mac-ai-assistant"
+            / "classes"
+            / "pos-1100-ol013"
+            / "assignments"
+            / "data-analysis-and-application-assignment-11"
+            / "sources"
+            / "Packed_primaries_and_empty_cau.pdf"
+        )
+        if not article.is_file():
+            self.skipTest("assignment article is not on this Mac")
+        captured = io.StringIO()
+        with contextlib.redirect_stderr(captured):
+            text = read_document(article)
+        self.assertIn("primary", text.lower())
+        self.assertNotIn("fontTools", captured.getvalue())
 
     def test_duplicate_class_is_rejected(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

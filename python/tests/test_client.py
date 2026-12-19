@@ -225,6 +225,39 @@ class ClientTests(unittest.TestCase):
         self.assertEqual(follow["input"][0]["type"], "function_call_output")
         self.assertEqual(follow["input"][0]["output"], "Chapter 3 is diffusion.")
 
+    def test_article_text_is_not_cut_to_a_short_note(self) -> None:
+        article = "A" * 20_000
+
+        class _Responses:
+            def __init__(self) -> None:
+                self.payloads: list[dict[str, object]] = []
+
+            def create(self, **kwargs: object) -> object:
+                self.payloads.append(kwargs)
+                if len(self.payloads) == 1:
+                    return SimpleNamespace(
+                        id="resp_1",
+                        output_text="",
+                        output=[
+                            SimpleNamespace(
+                                type="function_call",
+                                name="read_class_file",
+                                call_id="call_1",
+                                arguments='{"path": "gov/article.pdf"}',
+                            )
+                        ],
+                    )
+                return {"output_text": "Drafted.", "id": "resp_2", "output": []}
+
+        client = SimpleNamespace(responses=_Responses())
+        complete_with_tools(
+            client,
+            {"model": "gpt-5.4-mini", "max_output_tokens": 800, "tools": []},
+            lambda name, arguments: article,
+        )
+        follow = client.responses.payloads[1]
+        self.assertEqual(follow["input"][0]["output"], article)
+
     def test_too_many_tool_rounds(self) -> None:
         class _Responses:
             def create(self, **kwargs: object) -> object:

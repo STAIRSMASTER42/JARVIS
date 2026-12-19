@@ -16,7 +16,6 @@ from assistant.classes import (
     with_class_context,
 )
 from assistant.library import serve_library
-from assistant.writing import WRITING_GUIDANCE, like_me_prompt, read_my_writing, writing_summary, writing_tools
 from assistant.config import choice_runtime, load_config
 from assistant.errors import AssistantError, sanitize
 from assistant.images import prepare_image
@@ -59,12 +58,9 @@ def _local_context(config: dict[str, Any], workspace: ClassWorkspace | None) -> 
     if workspace is None:
         return instructions, tools, None
     instructions = with_class_context(instructions, catalog(workspace.root))
-    instructions = instructions.rstrip() + "\n\n" + WRITING_GUIDANCE + "\n\n" + writing_summary(workspace.root) + "\n"
-    tools = class_tools() + writing_tools() + tools
+    tools = class_tools() + tools
 
     def execute(name: str, arguments: str) -> str:
-        if name == "read_my_writing":
-            return read_my_writing(workspace.root)
         return workspace.dispatch(name, arguments)
 
     return instructions, tools, execute
@@ -82,7 +78,6 @@ def analyze(
     keep_image: bool,
     previous_id: str | None = None,
     note: str = "",
-    like_me: bool = False,
     model: str | None = None,
 ) -> dict[str, Any]:
     config = load_config(config_path)
@@ -97,15 +92,13 @@ def analyze(
     instructions, tools, execute = _local_context(config, workspace)
     output_tokens = max(config["max_output_tokens"], CLASS_OUTPUT_TOKENS)
     api_key = resolve_api_key()
-    openai_client = api.make_client(api_key, max(config["timeout_seconds"], 120))
+    openai_client = api.make_client(api_key, max(config["timeout_seconds"], 300))
     data_url = api.image_data_url(data, mime)
     continued = (previous_id or "").strip()
     if continued:
         prompt = api.continue_image_prompt(note)
     else:
         prompt = api.analyze_prompt(config["user_prompt"], note)
-    if like_me:
-        prompt = like_me_prompt(resolved_classes_dir(config), prompt)
     if continued:
         payload = api.build_continue_image_request(
             model=chosen,
@@ -142,7 +135,6 @@ def followup(
     previous_id: str,
     text: str,
     config_path: Path | None,
-    like_me: bool = False,
     model: str | None = None,
 ) -> dict[str, Any]:
     if not text.strip():
@@ -151,12 +143,10 @@ def followup(
     chosen, reasoning, service_tier = choice_runtime(config["model"], model)
     workspace = _class_workspace(config)
     message = text.strip()
-    if like_me:
-        message = like_me_prompt(resolved_classes_dir(config), message)
     instructions, tools, execute = _local_context(config, workspace)
     output_tokens = max(config["max_output_tokens"], CLASS_OUTPUT_TOKENS)
     api_key = resolve_api_key()
-    openai_client = api.make_client(api_key, max(config["timeout_seconds"], 120))
+    openai_client = api.make_client(api_key, max(config["timeout_seconds"], 300))
     payload = api.build_followup_request(
         model=chosen,
         instructions=instructions,
@@ -215,7 +205,6 @@ def build_parser() -> argparse.ArgumentParser:
         default="",
         help="Text from the popup to include with another screenshot",
     )
-    analyze_parser.add_argument("--like-me", action="store_true")
     analyze_parser.add_argument("--model", default="")
     analyze_parser.add_argument("--config", help="Path to config.json")
     analyze_parser.add_argument(
@@ -227,7 +216,6 @@ def build_parser() -> argparse.ArgumentParser:
     follow_parser = subparsers.add_parser("followup", help="Send a message, continuing the conversation when one exists")
     follow_parser.add_argument("--previous-id", default="")
     follow_parser.add_argument("--text", required=True)
-    follow_parser.add_argument("--like-me", action="store_true")
     follow_parser.add_argument("--model", default="")
     follow_parser.add_argument("--config")
 
@@ -293,11 +281,10 @@ def main(argv: list[str] | None = None) -> int:
                 args.keep_image,
                 args.previous_id,
                 args.text,
-                args.like_me,
                 args.model,
             )
         elif args.command == "followup":
-            payload = followup(args.previous_id, args.text, config_path, args.like_me, args.model)
+            payload = followup(args.previous_id, args.text, config_path, args.model)
         elif args.command == "ocr":
             payload = ocr(Path(args.image))
         elif args.command == "test-connection":

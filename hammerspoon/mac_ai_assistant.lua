@@ -300,9 +300,9 @@ local function onWebMessage(message)
     hs.pasteboard.setContents(tostring(body.text or ""))
     callJS("flash", "Copied.")
   elseif body.action == "followup" then
-    M.followup(tostring(body.text or ""), body.like == true, body.model)
+    M.followup(tostring(body.text or ""), body.model)
   elseif body.action == "again" then
-    M.captureAgain(tostring(body.text or ""), body.like == true, body.model)
+    M.captureAgain(tostring(body.text or ""), body.model)
   elseif body.action == "library" then
     M.openLibrary()
   elseif body.action == "ocr" then
@@ -581,11 +581,14 @@ local function runPython(session, args, imagePath)
   end
 
   stopWatchdog()
-  state.watchdog = hs.timer.doAfter(180, function()
+  -- Reading articles and drafting can take several model rounds. 180 seconds
+  -- stopped those requests, and the killed process then printed a PDF warning.
+  state.watchdog = hs.timer.doAfter(600, function()
     state.watchdog = nil
     if session ~= state.session or not state.busy then
       return
     end
+    state.session = state.session + 1
     if state.task then
       pcall(function() state.task:terminate() end)
     end
@@ -593,7 +596,7 @@ local function runPython(session, args, imagePath)
     state.task = nil
     _G.macAIAssistantTask = nil
     deleteFile(imagePath)
-    callJS("showError", "The request took too long and was stopped. Check the internet connection and try again.")
+    callJS("showError", "The request took too long and was stopped. Try again, or ask for one part at a time.")
   end)
 end
 
@@ -773,7 +776,7 @@ function M.copyText()
   end
 end
 
-function M.captureAgain(note, likeMe, model)
+function M.captureAgain(note, model)
   if state.busy then
     callJS("flash", "A request is already running.")
     return
@@ -820,9 +823,6 @@ function M.captureAgain(note, likeMe, model)
       table.insert(args, "--text")
       table.insert(args, note)
     end
-    if likeMe then
-      table.insert(args, "--like-me")
-    end
     appendModel(args, model)
     local shown, showErr = pcall(function()
       if previousId then
@@ -852,7 +852,7 @@ function M.captureAgain(note, likeMe, model)
   end
 end
 
-function M.followup(text, likeMe, model)
+function M.followup(text, model)
   text = (text or ""):gsub("^%s+", ""):gsub("%s+$", "")
   if text == "" then
     return
@@ -872,9 +872,6 @@ function M.followup(text, likeMe, model)
     "--config",
     CONFIG_PATH,
   }
-  if likeMe then
-    table.insert(args, "--like-me")
-  end
   appendModel(args, model)
   if state.responseId and state.responseId ~= "" then
     table.insert(args, "--previous-id")

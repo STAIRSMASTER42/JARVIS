@@ -5,6 +5,8 @@ Files stay in one folder on this Mac. Tool calls cannot write outside it.
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import re
 import subprocess
@@ -37,7 +39,6 @@ CLASS_GUIDANCE = (
     "You can create and edit note files, and you can delete a class or assignment folder when the user asks you to remove it. "
     "Deleting a folder removes the notes and source files inside it. Do not delete a folder unless the user asked. "
     "The user adds class files and assignment source files of any type from the Classes window. You cannot create those files. "
-    "My writing is not a class. Only the user adds to that file. Read it when they ask you to write like them. "
     "You can read text, PDF, and Word sources. For other files, use the file name and say when the contents could not be extracted. "
     "If you cannot tell which class or assignment a screen belongs to, ask instead of guessing. "
     "Do not invent course details, due dates, or notes that are not in the files or on the screen. "
@@ -838,16 +839,19 @@ def _pdf_text(path: Path) -> str:
         from pypdf import PdfReader
     except ImportError:
         return "This PDF could not be read because the PDF reader is not installed. Run scripts/install.sh."
+    # pypdf prints font warnings to stderr. The popup treats that text as a failed reply.
+    sink = io.StringIO()
     try:
-        reader = PdfReader(str(path))
-        pages = reader.pages[:40]
+        with contextlib.redirect_stderr(sink):
+            reader = PdfReader(str(path))
+            pages = reader.pages[:40]
+            parts: list[str] = []
+            for index, page in enumerate(pages, start=1):
+                extracted = (page.extract_text() or "").strip()
+                if extracted:
+                    parts.append(f"--- page {index} ---\n{extracted}")
     except Exception:
         return "This PDF could not be read."
-    parts: list[str] = []
-    for index, page in enumerate(pages, start=1):
-        extracted = (page.extract_text() or "").strip()
-        if extracted:
-            parts.append(f"--- page {index} ---\n{extracted}")
     return "\n\n".join(parts) if parts else "This PDF has no extractable text."
 
 

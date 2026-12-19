@@ -54,7 +54,7 @@
     border-bottom: 1px solid var(--line);
   }
   .topbar { display: flex; align-items: center; justify-content: center; width: 100%; gap: 6px; flex-wrap: wrap; }
-  button, input {
+  button, input, textarea {
     font: inherit;
     color: inherit;
   }
@@ -175,33 +175,34 @@
     border-top: 1px solid var(--line);
     padding: 8px;
   }
-  #classes, #again, #ocr, #copy, #like, #model {
+  #classes, #again, #ocr, #copy, #model {
     border: 1px solid var(--line);
     background: var(--card);
     color: var(--text);
     border-radius: 8px;
     padding: 5px 8px;
   }
-  #like.on {
-    background: var(--accent);
-    color: white;
-    border-color: transparent;
-  }
   form {
     display: flex;
+    align-items: flex-end;
     gap: 6px;
   }
-  input {
+  #question {
     flex: 1;
+    min-height: 34px;
+    max-height: 140px;
+    resize: none;
+    overflow-y: auto;
     border: 1px solid var(--line);
     background: var(--card);
     border-radius: 8px;
     padding: 7px 8px;
     outline: none;
+    line-height: 1.35;
     user-select: text;
     -webkit-user-select: text;
   }
-  input:focus { border-color: var(--accent); }
+  #question:focus { border-color: var(--accent); }
   form button {
     background: var(--accent);
     color: white;
@@ -217,7 +218,6 @@
       <button id="again" type="button">Add screenshot</button>
       <button id="ocr" type="button">Copy text</button>
       <button id="copy" type="button">Copy</button>
-      <button id="like" type="button" aria-pressed="false">Write like me</button>
       <button id="model" type="button" data-model="gpt-6-astra">GPT-6 Astra</button>
     </div>
   </header>
@@ -225,7 +225,7 @@
   <div id="status"></div>
   <div id="composer">
     <form id="followup">
-      <input id="question" type="text" placeholder="Ask Jarvis" autocomplete="off" spellcheck="true">
+      <textarea id="question" rows="1" placeholder="Ask Jarvis" autocomplete="off" spellcheck="true"></textarea>
       <button id="send" type="submit">Send</button>
     </form>
   </div>
@@ -236,8 +236,6 @@
     const status = document.getElementById("status");
     const question = document.getElementById("question");
     const send = document.getElementById("send");
-    const like = document.getElementById("like");
-    let likeMe = false;
     const copy = document.getElementById("copy");
     const again = document.getElementById("again");
     const ocr = document.getElementById("ocr");
@@ -444,7 +442,6 @@
     function setBusy(busy) {
       question.disabled = busy;
       send.disabled = busy;
-      like.disabled = busy;
       again.disabled = busy;
       ocr.disabled = busy;
       modelButton.disabled = busy;
@@ -464,6 +461,7 @@
         transcript.innerHTML = "";
         status.innerHTML = '<span class="spinner"></span><span>Reading the screen…</span>';
         question.value = "";
+        fitQuestion();
         setBusy(true);
       },
       setBusy(busy) {
@@ -494,6 +492,7 @@
       },
       clearQuestion() {
         question.value = "";
+        fitQuestion();
       },
       flash(text) {
         status.textContent = text || "";
@@ -503,24 +502,30 @@
       }
     };
 
-    function setLikeMe(on) {
-      likeMe = on;
-      like.classList.toggle("on", on);
-      like.setAttribute("aria-pressed", on ? "true" : "false");
-      like.textContent = on ? "Write like me on" : "Write like me";
+    function fitQuestion() {
+      question.style.height = "auto";
+      question.style.height = Math.min(question.scrollHeight, 140) + "px";
+    }
+
+    function sendQuestion() {
+      const text = question.value.trim();
+      if (!text || question.disabled) return;
+      question.value = "";
+      fitQuestion();
+      post({ action: "followup", text: text, model: currentModel().id });
     }
 
     document.getElementById("followup").addEventListener("submit", (event) => {
       event.preventDefault();
-      const text = question.value.trim();
-      if (!text || question.disabled) return;
-      question.value = "";
-      post({ action: "followup", text: text, like: likeMe, model: currentModel().id });
+      sendQuestion();
     });
 
-    like.addEventListener("click", () => {
-      if (like.disabled) return;
-      setLikeMe(!likeMe);
+    question.addEventListener("input", fitQuestion);
+
+    question.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
+      event.preventDefault();
+      sendQuestion();
     });
 
     ocr.addEventListener("click", () => {
@@ -530,7 +535,7 @@
 
     again.addEventListener("click", () => {
       if (again.disabled) return;
-      post({ action: "again", text: question.value.trim(), like: likeMe, model: currentModel().id });
+      post({ action: "again", text: question.value.trim(), model: currentModel().id });
     });
 
     modelButton.addEventListener("click", () => {
