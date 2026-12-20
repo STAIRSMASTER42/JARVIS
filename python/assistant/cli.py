@@ -18,10 +18,12 @@ from assistant.classes import (
 from assistant.human import (
     CHAT2_INSTRUCTIONS,
     HUMAN_OUTPUT_TOKENS,
-    HUMAN_GUIDANCE,
+    HUMAN_RESTYLE,
+    human_instructions,
     human_prompt,
+    human_restyle_prompt,
     search_prompt,
-    transcript_sample,
+    transcript_from_chat2,
 )
 from assistant.library import serve_library
 from assistant.config import choice_runtime, load_config
@@ -132,10 +134,43 @@ def _podcast_transcript(
             reasoning=reasoning,
             service_tier=service_tier,
         )
-    text, _chat2_id = api.complete(openai_client, payload)
-    if "\n\nSources:\n" in text:
-        text = text.split("\n\nSources:\n", 1)[0]
-    return transcript_sample(text)
+    last_error: AssistantError | None = None
+    for _attempt in range(2):
+        text, _chat2_id = api.complete(openai_client, payload)
+        try:
+            return transcript_from_chat2(text)
+        except AssistantError as exc:
+            last_error = exc
+    if last_error is not None:
+        raise last_error
+    raise AssistantError(
+        "bad_response",
+        "Could not find a podcast transcript for this conversation.",
+    )
+
+
+def _human_restyle(
+    *,
+    openai_client: Any,
+    chosen: str,
+    reasoning: dict[str, str],
+    service_tier: str,
+    draft: str,
+    transcript: str,
+    previous_id: str,
+    output_tokens: int,
+) -> tuple[str, str]:
+    """Rewrite the Human draft so it stays closer to the podcast sample."""
+    payload = api.build_followup_request(
+        model=chosen,
+        instructions=HUMAN_RESTYLE,
+        previous_response_id=previous_id,
+        text=human_restyle_prompt(draft, transcript),
+        max_output_tokens=output_tokens,
+        reasoning=reasoning,
+        service_tier=service_tier,
+    )
+    return api.complete(openai_client, payload)
 
 
 def analyze(
@@ -166,6 +201,7 @@ def analyze(
         prompt = api.continue_image_prompt(note)
     else:
         prompt = api.analyze_prompt(config["user_prompt"], note)
+    transcript = ""
     if human:
         transcript = _podcast_transcript(
             config=config,
@@ -178,7 +214,7 @@ def analyze(
             data_url=data_url,
         )
         prompt = human_prompt(prompt, transcript)
-        instructions = instructions.rstrip() + "\n\n" + HUMAN_GUIDANCE
+        instructions = human_instructions(instructions)
     if continued:
         payload = api.build_continue_image_request(
             model=chosen,
@@ -208,6 +244,17 @@ def analyze(
         text, response_id = api.complete(openai_client, payload)
     else:
         text, response_id = api.complete_with_tools(openai_client, payload, execute)
+    if human:
+        text, response_id = _human_restyle(
+            openai_client=openai_client,
+            chosen=chosen,
+            reasoning=reasoning,
+            service_tier=service_tier,
+            draft=text,
+            transcript=transcript,
+            previous_id=response_id,
+            output_tokens=output_tokens,
+        )
     return _finish(text, response_id, workspace)
 
 
@@ -229,6 +276,7 @@ def followup(
     api_key = resolve_api_key()
     openai_client = api.make_client(api_key, max(config["timeout_seconds"], 300))
     continued = previous_id.strip() if previous_id else ""
+    transcript = ""
     if human:
         transcript = _podcast_transcript(
             config=config,
@@ -240,7 +288,7 @@ def followup(
             previous_id=continued,
         )
         message = human_prompt(message, transcript)
-        instructions = instructions.rstrip() + "\n\n" + HUMAN_GUIDANCE
+        instructions = human_instructions(instructions)
     payload = api.build_followup_request(
         model=chosen,
         instructions=instructions,
@@ -255,6 +303,17 @@ def followup(
         answer, response_id = api.complete(openai_client, payload)
     else:
         answer, response_id = api.complete_with_tools(openai_client, payload, execute)
+    if human:
+        answer, response_id = _human_restyle(
+            openai_client=openai_client,
+            chosen=chosen,
+            reasoning=reasoning,
+            service_tier=service_tier,
+            draft=answer,
+            transcript=transcript,
+            previous_id=response_id,
+            output_tokens=output_tokens,
+        )
     return _finish(answer, response_id, workspace)
 
 
