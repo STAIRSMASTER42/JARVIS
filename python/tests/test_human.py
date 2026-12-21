@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 from assistant.cli import followup
 from assistant.errors import AssistantError
+from assistant.writing import TOPIC_INSTRUCTIONS
 from assistant.human import (
     CHAT2_INSTRUCTIONS,
     HUMAN_GUIDANCE,
@@ -64,10 +65,13 @@ Host: Hey everybody, welcome back.
     def test_human_prompt_uses_the_request_and_2000_words(self) -> None:
         transcript = "Host: [00:01] " + _sample_words(2500)
         prompt = human_prompt("Write this essay.", transcript)
-        self.assertTrue(prompt.startswith("Write this essay. and follow the tone verbage and flow"))
-        self.assertIn("Copy this sample's wording, rhythm, sentence length, fillers, false starts, jokes, asides,", prompt)
-        self.assertIn("Do not clean it up into formal essay English.", prompt)
-        sample = prompt.split("STYLE SAMPLE:\n", 1)[1]
+        self.assertTrue(
+            prompt.startswith(
+                "Write this essay.\n\ntry to sound human by following this conversational tone in your post"
+            )
+        )
+        self.assertNotIn("Copy this sample's wording", prompt)
+        sample = prompt.split("try to sound human by following this conversational tone in your post\n\n", 1)[1]
         self.assertEqual(len(sample.split()), 2000)
         self.assertEqual(first_words(_sample_words(2500), 2000).split()[-1], "word1999")
         self.assertNotIn("word2000", sample)
@@ -113,7 +117,10 @@ Host: Hey everybody, welcome back.
         )
         self.assertNotIn("Keep the reply concise", guided)
         self.assertIn(HUMAN_GUIDANCE, guided)
-        self.assertIn("Do not turn it into a tidy thesis-and-paragraphs student paper.", guided)
+        self.assertEqual(
+            HUMAN_GUIDANCE,
+            "try to sound human by following this conversational tone in your post",
+        )
 
     def test_later_transcript_url_is_used_when_the_first_page_fails(self) -> None:
         pages = {
@@ -167,6 +174,8 @@ Host: Hey everybody, welcome back.
 
         def fake_complete(_client: object, payload: dict[str, object]) -> tuple[str, str]:
             calls.append(payload)
+            if payload.get("instructions") == TOPIC_INSTRUCTIONS:
+                return ('{"topic":"school essay","writing":"This is my own paragraph."}', "resp_topic")
             if payload.get("instructions") == CHAT2_INSTRUCTIONS:
                 return ("https://example.com/podcast-transcript", "resp_chat2")
             if payload.get("instructions") == HUMAN_RESTYLE:
@@ -174,9 +183,12 @@ Host: Hey everybody, welcome back.
             return ("Here is your essay.", "resp_chat1")
 
         with tempfile.TemporaryDirectory() as directory:
+            classes_root = Path(directory) / "classes"
+            classes_root.mkdir()
             config_path = Path(directory) / "config.json"
             example = json.loads((ROOT / "config.example.json").read_text(encoding="utf-8"))
             example["classes_enabled"] = False
+            example["classes_dir"] = str(classes_root)
             config_path.write_text(json.dumps(example), encoding="utf-8")
             with (
                 patch("assistant.cli.resolve_api_key", return_value="sk-test"),
@@ -191,23 +203,26 @@ Host: Hey everybody, welcome back.
 
         self.assertEqual(result["response_id"], "resp_restyle")
         self.assertEqual(result["text"], "Here is your rewritten essay.")
-        self.assertEqual(len(calls), 3)
-        chat2, chat1, restyle = calls
+        self.assertEqual(len(calls), 4)
+        topic, chat2, chat1, restyle = calls
+        self.assertEqual(topic["instructions"], TOPIC_INSTRUCTIONS)
         self.assertEqual(chat2["instructions"], CHAT2_INSTRUCTIONS)
         self.assertEqual(chat2["previous_response_id"], "resp_chat1_prev")
         self.assertIn(SEARCH_PROMPT, str(chat2["input"]))
         self.assertEqual(chat2["tools"][0]["type"], "web_search")
         self.assertEqual(chat1["previous_response_id"], "resp_chat1_prev")
-        self.assertIn("Write this essay. and follow the tone verbage and flow", str(chat1["input"]))
-        self.assertIn("Copy this sample's wording, rhythm, sentence length, fillers, false starts, jokes, asides,", str(chat1["input"]))
-        self.assertIn("STYLE SAMPLE:", str(chat1["input"]))
+        self.assertIn(
+            "Write this essay.\n\ntry to sound human by following this conversational tone in your post",
+            str(chat1["input"]),
+        )
+        self.assertNotIn("Copy this sample's wording", str(chat1["input"]))
         self.assertIn(HUMAN_GUIDANCE, str(chat1["instructions"]))
         self.assertNotIn("Keep the reply concise", str(chat1["instructions"]))
         self.assertIn("word0", str(chat1["input"]))
         self.assertNotEqual(chat1.get("previous_response_id"), "resp_chat2")
         self.assertEqual(restyle["instructions"], HUMAN_RESTYLE)
         self.assertEqual(restyle["previous_response_id"], "resp_chat1")
-        self.assertIn("Rewrite this draft so it follows the style sample as closely as possible.", str(restyle["input"]))
+        self.assertIn("try to sound human by following this conversational tone in your post", str(restyle["input"]))
         self.assertIn("Here is your essay.", str(restyle["input"]))
 
     def test_human_followup_retries_chat2_when_the_first_page_fails(self) -> None:
@@ -216,6 +231,8 @@ Host: Hey everybody, welcome back.
 
         def fake_complete(_client: object, payload: dict[str, object]) -> tuple[str, str]:
             calls.append(payload)
+            if payload.get("instructions") == TOPIC_INSTRUCTIONS:
+                return ('{"topic":"school essay","writing":"This is my own paragraph."}', "resp_topic")
             if payload.get("instructions") == CHAT2_INSTRUCTIONS:
                 if sum(1 for call in calls if call.get("instructions") == CHAT2_INSTRUCTIONS) == 1:
                     return ("https://example.com/missing-transcript", "resp_chat2a")
@@ -234,9 +251,12 @@ Host: Hey everybody, welcome back.
             return "Host: " + _sample_words(80)
 
         with tempfile.TemporaryDirectory() as directory:
+            classes_root = Path(directory) / "classes"
+            classes_root.mkdir()
             config_path = Path(directory) / "config.json"
             example = json.loads((ROOT / "config.example.json").read_text(encoding="utf-8"))
             example["classes_enabled"] = False
+            example["classes_dir"] = str(classes_root)
             config_path.write_text(json.dumps(example), encoding="utf-8")
             with (
                 patch("assistant.cli.resolve_api_key", return_value="sk-test"),
@@ -247,12 +267,13 @@ Host: Hey everybody, welcome back.
                 result = followup("resp_chat1_prev", "Write this essay.", config_path, human=True)
 
         self.assertEqual(result["response_id"], "resp_restyle")
-        self.assertEqual(len(calls), 4)
+        self.assertEqual(len(calls), 5)
         self.assertEqual(fetches["count"], 2)
-        self.assertEqual(calls[0]["instructions"], CHAT2_INSTRUCTIONS)
+        self.assertEqual(calls[0]["instructions"], TOPIC_INSTRUCTIONS)
         self.assertEqual(calls[1]["instructions"], CHAT2_INSTRUCTIONS)
-        self.assertEqual(calls[2]["previous_response_id"], "resp_chat1_prev")
-        self.assertEqual(calls[3]["instructions"], HUMAN_RESTYLE)
+        self.assertEqual(calls[2]["instructions"], CHAT2_INSTRUCTIONS)
+        self.assertEqual(calls[3]["previous_response_id"], "resp_chat1_prev")
+        self.assertEqual(calls[4]["instructions"], HUMAN_RESTYLE)
 
 
 if __name__ == "__main__":

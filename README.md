@@ -1,6 +1,6 @@
 # macOS AI Screen Assistant
 
-A menu-bar assistant for macOS. Press **Control + Option + ]** to open a small floating window at the upper-right of the display you are using. **Add screenshot** captures that display and sends the image to the OpenAI Responses API.
+A menu-bar assistant for macOS. Press **Control + Option + ]** to open a small floating window at the upper-right of the display you are using. **Add screenshot** captures that display and sends the image to the OpenAI Responses API. When the model switch is on **Fast**, the screenshot is read to text on this Mac first, and only that text is sent.
 
 It does not watch the screen in the background. A capture happens only when you press **Add screenshot**.
 
@@ -14,10 +14,12 @@ Control-Option-]
 Add screenshot
   → Hammerspoon captures that display
   → scripts/run.sh  (background task, the popup stays responsive)
+  → Fast: read the screenshot to text on this Mac, then send the text
+  → otherwise send the image
   → OpenAI Responses API
 ```
 
-Follow-up questions stay in that popup and reuse the same response, so the screenshot is not sent again. Closing the panel ends the session.
+Follow-up questions stay in that popup and reuse the same response, so the screenshot is not sent again. Closing the panel saves the chat on this Mac.
 
 ## Install on this Mac or another Mac
 
@@ -77,15 +79,24 @@ The panel uses a non-activating window so it can appear over Safari, Chrome, Pre
 2. An **AI** item appears in the menu bar.
 3. Press **Control + Option + ]**.
 
-The window opens without taking a screenshot. Press **Add screenshot** when you want Jarvis to look at the display. The popup then shows a spinner, then the answer. When Jarvis writes an essay, the comment stays in the chat and the essay appears below it in a plain text box. **Copy** under the essay copies only the essay. **Copy** in the top bar puts the conversation on the clipboard. Drag the title bar to move the panel. Drag an edge or a corner to resize it. The next time it opens, it keeps that size. **Close** or **Escape** dismisses it.
+The window opens on **Fast** and without taking a screenshot. Press **Add screenshot** when you want Jarvis to look at the display. On **Fast**, Jarvis reads that screenshot to text on this Mac with the same local reader **Copy text** uses, then sends the text instead of the picture. The popup then shows a spinner, then the answer. When Jarvis writes an essay, the comment stays in the chat and the essay appears below it in a plain text box. **Copy** under the essay copies only the essay. **Copy** in the top bar puts the conversation on the clipboard. Drag the title bar to move the panel. Drag an edge or a corner to resize it. The next time it opens, it keeps that size. **Close** or **Escape** dismisses it.
 
 **Copy text**, or **Control + Option + C**, lets you drag a box around words on the screen. Jarvis reads those words on this Mac, copies them, and deletes the picture. If that shortcut already belongs to another OCR tool, turn one of them off.
 
 Pressing the shortcut again while a request is running does not start a second request.
 
-Type in the box and press Return to talk to Jarvis. A screenshot is optional. **Add screenshot** captures the display and keeps this conversation, so a later page or question stays in the same context. Text in the box is sent with that screenshot. Closing the panel ends the session.
+Type in the box and press Return to talk to Jarvis. A screenshot is optional. **Add screenshot** captures the display and keeps this conversation, so a later page or question stays in the same context. Text in the box is sent with that screenshot. Closing the panel saves the chat. **Chats** lists the chats saved on this Mac. Open one to restore the transcript and continue it. **New chat** starts a blank conversation and keeps the previous one in that list.
 
-**Human** is a switch in the top bar, next to **Classes** and **Add screenshot**. Turn it on, then send a message such as “Write this essay.” The click turns the button into **Human on**. Jarvis then starts a second chat in the background, asks it to find a conversational, goofy podcast on the topic of this conversation, opens a public transcript page on this Mac, strips timestamps and speaker names, and sends your original message with the first 2000 words of that text. If the first page cannot be opened, Jarvis tries the other transcript links and searches once more. After the first draft, Jarvis rewrites it so the wording and flow stay closer to that sample. The draft is told to speak in that sample’s voice as closely as possible, including its wording, rhythm, fillers, jokes, asides, and transitions, and not to clean it up into a polished student essay. The popup still shows only what you typed.
+Every prompt you send is checked on this Mac. A background chat keeps only the writing you wrote yourself, labels that writing with a short topic, such as `compulsory voting`, and stores it in a folder for that topic. Assignment descriptions, assignment questions, instructions such as “draft it,” and other pasted source text are left out. If a prompt has none of your own writing, nothing is saved. Later writing on the same topic goes in the same folder. You can list the topics or look up one topic from the project directory:
+
+```bash
+scripts/run.sh writing list
+scripts/run.sh writing lookup --topic "compulsory voting"
+```
+
+**Human** is a switch in the top bar, next to **Classes** and **Add screenshot**. Turn it on, then send a message such as “Write this essay.” The click turns the button into **Human on**. Jarvis then starts a second chat in the background, asks it to find a conversational, goofy podcast on the topic of this conversation, opens a public transcript page on this Mac, strips timestamps and speaker names, and sends your original message with the first 2000 words of that text. If the first page cannot be opened, Jarvis tries the other transcript links and searches once more. The draft is told to try to sound human by following this conversational tone in your post. After the first draft, Jarvis asks once more to follow that same instruction. The popup still shows only what you typed.
+
+Every once in a while, a third background chat, CHAT3, reads the open conversation and checks it for prompt injections. It does this after every third reply, and again about every three minutes while the popup stays open. If it finds one, the popup shows a warning. CHAT3 does not continue the visible chat, and a failed check does not stop the reply.
 
 ### Quit or disable
 
@@ -102,7 +113,7 @@ Edit `~/.config/mac-ai-assistant/config.json`, then choose **Reload Config** fro
 | Field | Purpose |
 |---|---|
 | `shortcut.modifiers` / `shortcut.key` | Global hotkey. Default is `ctrl`, `alt`, and `]`. |
-| `model` | Starting model. The header switch moves between GPT-6 Astra, GPT-6.1 Sol, and GPT-6 Luna. Default is `gpt-6-astra`, with high reasoning effort and web search. |
+| `model` | Model used when a request does not name one. The popup opens on Fast. The header switch moves between GPT-6 Astra, GPT-6.1 Sol, GPT-6 Luna, and Fast. Fast uses shorter reasoning, and **Add screenshot** sends locally read text instead of the image. |
 | `system_instruction` | Instruction sent with every request. |
 | `max_output_tokens` | Cap on the answer length. Default `800`. |
 | `image_max_edge` | Longest side of the JPEG sent to the API, in pixels. Default `1600`. |
@@ -139,6 +150,15 @@ Open a class to see its **Practice tests**. Ask Jarvis for one, and name it, for
 Those file contents are sent to OpenAI only as part of a request you start, the same as the screenshot. Set `classes_enabled` to `false` to turn this off.
 
 The classes folder must be a dedicated directory. Your home folder, Desktop, Documents, or Downloads cannot be used as `classes_dir`.
+
+Saved writing stays beside that folder, in `~/Documents/mac-ai-assistant/writing/topics` by default. Each topic has its own folder, and `index.json` lists the topics so they can be looked up later. These files stay on this Mac.
+
+Saved chats stay beside the classes folder too, in `~/Documents/mac-ai-assistant/chats` by default. Each chat is a JSON file, and `index.json` lists them. You can list or load a chat from the project directory:
+
+```bash
+scripts/run.sh chats list
+scripts/run.sh chats load --id CHAT_ID
+```
 
 The instruction tells the model it is Jarvis, a school assistant on this Mac, and an academic research assistant. It favors scholarly and primary sources, checks citations, and does not invent references. It answers quiz and assignment screens, takes notes from textbook screens into the matching class, reads the class files it has access to, and asks when it is not sure which class something belongs to.
 
@@ -179,5 +199,6 @@ The popup, global shortcut, Screen Recording prompt, and login item were not exe
 - The shortcut opens the panel and does not capture the screen
 - **Add screenshot** captures the display under the pointer
 - **Human** sits in the top bar with **Classes** and **Add screenshot**, and turns on the podcast-style draft
-- Closing the panel ends the session
+- **Chats** lists saved conversations, and opening one restores the transcript
+- Closing the panel saves the current chat
 - `scripts/quit.sh` removes the AI menu until you reload Hammerspoon

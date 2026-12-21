@@ -175,12 +175,49 @@
     border-top: 1px solid var(--line);
     padding: 8px;
   }
-  #classes, #again, #ocr, #copy, #model, #human {
+  #classes, #chats-btn, #again, #ocr, #copy, #model, #human {
     border: 1px solid var(--line);
     background: var(--card);
     color: var(--text);
     border-radius: 8px;
     padding: 5px 8px;
+  }
+  #chats {
+    flex: 1;
+    min-width: 0;
+    overflow-y: auto;
+    padding: 10px;
+  }
+  #chats[hidden], #transcript[hidden], #composer[hidden], #status[hidden] {
+    display: none;
+  }
+  .chats-head {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 8px;
+  }
+  .chats-head button, .chat-item {
+    border: 1px solid var(--line);
+    background: var(--card);
+    color: var(--text);
+    border-radius: 8px;
+    padding: 6px 8px;
+  }
+  .chat-item {
+    display: block;
+    width: 100%;
+    text-align: left;
+    margin: 0 0 6px;
+  }
+  .chat-item small {
+    display: block;
+    color: var(--muted);
+    margin-top: 2px;
+  }
+  .chats-empty {
+    color: var(--muted);
+    padding: 8px 2px;
   }
   #human.on {
     background: var(--accent);
@@ -220,14 +257,22 @@
   <header>
     <div class="topbar">
       <button id="classes" type="button">Classes</button>
+      <button id="chats-btn" type="button">Chats</button>
       <button id="again" type="button">Add screenshot</button>
       <button id="human" type="button" aria-pressed="false">Human</button>
       <button id="ocr" type="button">Copy text</button>
       <button id="copy" type="button">Copy</button>
-      <button id="model" type="button" data-model="gpt-6-astra">GPT-6 Astra</button>
+      <button id="model" type="button" data-model="fast">Fast</button>
     </div>
   </header>
   <div id="transcript"></div>
+  <div id="chats" hidden>
+    <div class="chats-head">
+      <button id="new-chat" type="button">New chat</button>
+      <button id="close-chats" type="button">Back</button>
+    </div>
+    <div id="chat-list"></div>
+  </div>
   <div id="status"></div>
   <div id="composer">
     <form id="followup">
@@ -246,16 +291,23 @@
     const again = document.getElementById("again");
     const ocr = document.getElementById("ocr");
     const classes = document.getElementById("classes");
+    const chatsButton = document.getElementById("chats-btn");
+    const chats = document.getElementById("chats");
+    const chatList = document.getElementById("chat-list");
+    const newChat = document.getElementById("new-chat");
+    const closeChats = document.getElementById("close-chats");
+    const composer = document.getElementById("composer");
     const human = document.getElementById("human");
     const modelButton = document.getElementById("model");
     let humanOn = false;
+    let chatsOpen = false;
     const models = [
       { id: "gpt-6-astra", label: "GPT-6 Astra" },
       { id: "gpt-6.1-sol", label: "GPT-6.1 Sol" },
       { id: "gpt-6-luna", label: "GPT-6 Luna" },
       { id: "fast", label: "Fast" },
     ];
-    let modelIndex = 0;
+    let modelIndex = 3;
 
     function currentModel() {
       return models[modelIndex];
@@ -447,6 +499,21 @@
       transcript.scrollTop = transcript.scrollHeight;
     }
 
+    function setHuman(on) {
+      humanOn = !!on;
+      human.classList.toggle("on", humanOn);
+      human.setAttribute("aria-pressed", humanOn ? "true" : "false");
+      human.textContent = humanOn ? "Human on" : "Human";
+    }
+
+    function setChatsOpen(open) {
+      chatsOpen = !!open;
+      chats.hidden = !chatsOpen;
+      transcript.hidden = chatsOpen;
+      composer.hidden = chatsOpen;
+      status.hidden = chatsOpen;
+    }
+
     function setBusy(busy) {
       question.disabled = busy;
       send.disabled = busy;
@@ -454,6 +521,8 @@
       ocr.disabled = busy;
       human.disabled = busy;
       modelButton.disabled = busy;
+      chatsButton.disabled = busy;
+      newChat.disabled = busy;
       if (busy) {
         const label = humanOn ? "Finding a podcast…" : "Asking OpenAI…";
         status.innerHTML = '<span class="spinner"></span><span>' + label + "</span>";
@@ -468,11 +537,79 @@
     window.assistant = {
       decodeB64,
       reset() {
+        setChatsOpen(false);
         transcript.innerHTML = "";
         status.innerHTML = '<span class="spinner"></span><span>Reading the screen…</span>';
         question.value = "";
         fitQuestion();
         setBusy(true);
+      },
+      clearChat() {
+        setChatsOpen(false);
+        transcript.innerHTML = "";
+        status.textContent = "";
+        question.value = "";
+        fitQuestion();
+        setBusy(false);
+        setHuman(false);
+      },
+      showChats(encoded) {
+        let payload = [];
+        try {
+          payload = JSON.parse(encoded || "[]");
+        } catch (err) {
+          payload = [];
+        }
+        const items = Array.isArray(payload) ? payload : (Array.isArray(payload.chats) ? payload.chats : []);
+        chatList.innerHTML = "";
+        if (!items.length) {
+          const empty = document.createElement("div");
+          empty.className = "chats-empty";
+          empty.textContent = "No saved chats yet.";
+          chatList.appendChild(empty);
+        } else {
+          items.forEach((item) => {
+            const button = document.createElement("button");
+            button.type = "button";
+            button.className = "chat-item";
+            button.dataset.id = item.id || "";
+            const title = document.createElement("span");
+            title.textContent = item.title || "Chat";
+            button.appendChild(title);
+            if (item.updated) {
+              const when = document.createElement("small");
+              const stamp = String(item.updated).match(/^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})/);
+              when.textContent = stamp ? stamp[1] + "-" + stamp[2] + "-" + stamp[3] + " " + stamp[4] + ":" + stamp[5] + " UTC" : item.updated;
+              button.appendChild(when);
+            }
+            button.addEventListener("click", () => {
+              if (!button.dataset.id) return;
+              post({ action: "load-chat", id: button.dataset.id });
+            });
+            chatList.appendChild(button);
+          });
+        }
+        setChatsOpen(true);
+      },
+      restoreChat(encoded) {
+        let chat = {};
+        try {
+          chat = JSON.parse(encoded || "{}");
+        } catch (err) {
+          chat = {};
+        }
+        setChatsOpen(false);
+        transcript.innerHTML = "";
+        status.textContent = "";
+        question.value = "";
+        fitQuestion();
+        setBusy(false);
+        (chat.messages || []).forEach((message) => {
+          const role = message.role === "user" ? "user" : message.role === "error" ? "error" : "assistant";
+          addBubble(role, message.text || "");
+        });
+        if (chat.model) setModel(chat.model);
+        setHuman(!!chat.human);
       },
       setBusy(busy) {
         setBusy(!!busy);
@@ -496,6 +633,9 @@
         status.textContent = "";
         addBubble("error", text || "The request failed.");
       },
+      showInjection(text) {
+        addBubble("error", text || "CHAT3 found a prompt injection in this chat.");
+      },
       addUser(text) {
         addBubble("user", text || "");
         setBusy(true);
@@ -509,6 +649,9 @@
       },
       setModel(id) {
         setModel(id);
+      },
+      setHuman(on) {
+        setHuman(on);
       }
     };
 
@@ -550,10 +693,8 @@
 
     human.addEventListener("click", () => {
       if (human.disabled) return;
-      humanOn = !humanOn;
-      human.classList.toggle("on", humanOn);
-      human.setAttribute("aria-pressed", humanOn ? "true" : "false");
-      human.textContent = humanOn ? "Human on" : "Human";
+      setHuman(!humanOn);
+      post({ action: "human", human: humanOn });
     });
 
     modelButton.addEventListener("click", () => {
@@ -567,6 +708,20 @@
       post({ action: "library" });
     });
 
+    chatsButton.addEventListener("click", () => {
+      if (chatsButton.disabled) return;
+      post({ action: "chats" });
+    });
+
+    newChat.addEventListener("click", () => {
+      if (newChat.disabled) return;
+      post({ action: "new-chat" });
+    });
+
+    closeChats.addEventListener("click", () => {
+      setChatsOpen(false);
+    });
+
     copy.addEventListener("click", () => {
       const parts = Array.from(transcript.querySelectorAll(".bubble"))
         .map((node) => node.dataset.plain || "")
@@ -577,6 +732,10 @@
     document.addEventListener("keydown", (event) => {
       if (event.key === "Escape") {
         event.preventDefault();
+        if (chatsOpen) {
+          setChatsOpen(false);
+          return;
+        }
         post({ action: "close" });
       }
     });

@@ -49,6 +49,17 @@ class OcrTests(unittest.TestCase):
             self.assertEqual(read_image(path, runner), "Menu item")
             self.assertFalse(path.exists())
 
+    def test_keep_leaves_the_picture(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "region.png"
+            path.write_bytes(b"x" * 64)
+
+            def runner(command: list[str]) -> _Completed:
+                return _Completed(0, "Kept text")
+
+            self.assertEqual(read_image(path, runner, keep=True), "Kept text")
+            self.assertTrue(path.exists())
+
     def test_empty_capture_is_deleted(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "empty.png"

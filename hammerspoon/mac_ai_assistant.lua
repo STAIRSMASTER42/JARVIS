@@ -13,6 +13,10 @@ local DEFAULTS = {
   popup = { width = 400, max_height = 520, margin = 16 },
 }
 
+local decodeResult
+local checkInjection
+local startInjectionTimer
+
 local state = {
   session = 0,
   busy = false,
@@ -33,7 +37,14 @@ local state = {
   pageReady = false,
   pendingJS = {},
   popupFrame = nil,
-  model = "gpt-6-astra",
+  model = "fast",
+  chatId = nil,
+  messages = {},
+  human = false,
+  turns = 0,
+  injectionTask = nil,
+  injectionTimer = nil,
+  lastInjectionWhere = nil,
 }
 
 local function shellQuote(value)
@@ -48,6 +59,16 @@ local function readFile(path)
   local contents = handle:read("*a")
   handle:close()
   return contents
+end
+
+local function writeFile(path, contents)
+  local handle = io.open(path, "w")
+  if not handle then
+    return false
+  end
+  handle:write(contents)
+  handle:close()
+  return true
 end
 
 local function realpath(path)
@@ -169,6 +190,15 @@ local function cancelWork()
   if task then
     pcall(function() task:terminate() end)
   end
+  local injectionTask = state.injectionTask
+  state.injectionTask = nil
+  if injectionTask then
+    pcall(function() injectionTask:terminate() end)
+  end
+  if state.injectionTimer then
+    state.injectionTimer:stop()
+    state.injectionTimer = nil
+  end
   deleteFile(imagePath)
 end
 
@@ -252,14 +282,155 @@ local function rememberFrame(view)
   end
 end
 
+local function chatHasUserMessage()
+  for _, message in ipairs(state.messages or {}) do
+    if type(message) == "table" and message.role == "user" and tostring(message.text or "") ~= "" then
+      return true
+    end
+  end
+  return false
+end
+
+local function rememberMessage(role, text)
+  text = tostring(text or "")
+  if text == "" then
+    return
+  end
+  state.messages = state.messages or {}
+  state.messages[#state.messages + 1] = { role = role, text = text }
+end
+
+local function clearChatState()
+  state.chatId = nil
+  state.messages = {}
+  state.responseId = nil
+  state.human = false
+  state.turns = 0
+  state.lastInjectionWhere = nil
+end
+
+local function runChats(args)
+  if not state.root then
+    return nil, "The assistant is not installed. Run scripts/install.sh."
+  end
+  local script = state.root .. "/scripts/run.sh"
+  if not hs.fs.attributes(script) then
+    return nil, "scripts/run.sh is missing. Re-run scripts/install.sh."
+  end
+  local command = shellQuote(script) .. " chats --config " .. shellQuote(CONFIG_PATH)
+  for _, arg in ipairs(args) do
+    command = command .. " " .. shellQuote(arg)
+  end
+  local output = hs.execute(command)
+  local payload = decodeResult(output)
+  if not payload then
+    return nil, "Saved chats could not be read."
+  end
+  if not payload.ok then
+    return nil, payload.error or "Saved chats could not be read."
+  end
+  return payload
+end
+
+local function saveCurrentChat()
+  if not chatHasUserMessage() then
+    return
+  end
+  local path = os.tmpname()
+  local encoded = hs.json.encode({
+    id = state.chatId or "",
+    model = state.model or "",
+    response_id = state.responseId or "",
+    human = state.human == true,
+    messages = state.messages or {},
+  })
+  if not encoded or not writeFile(path, encoded) then
+    os.remove(path)
+    return
+  end
+  local result = runChats({ "save", "--file", path })
+  os.remove(path)
+  if result and type(result.chat) == "table" and result.chat.id then
+    state.chatId = result.chat.id
+  end
+end
+
+checkInjection = function()
+  if not chatHasUserMessage() or state.injectionTask then
+    return
+  end
+  if not state.root then
+    return
+  end
+  local script = state.root .. "/scripts/run.sh"
+  if not hs.fs.attributes(script) then
+    return
+  end
+  local path = os.tmpname()
+  local encoded = hs.json.encode({ messages = state.messages or {} })
+  if not encoded or not writeFile(path, encoded) then
+    os.remove(path)
+    return
+  end
+  local command = {
+    script,
+    "injection",
+    "check",
+    "--file",
+    path,
+    "--config",
+    CONFIG_PATH,
+  }
+  local task = hs.task.new("/bin/bash", function(_, stdOut, _)
+    state.injectionTask = nil
+    os.remove(path)
+    if not state.webview then
+      return
+    end
+    local payload = decodeResult(stdOut)
+    if not payload or not payload.ok or not payload.injection then
+      return
+    end
+    local where = tostring(payload.where or "this chat")
+    if where == state.lastInjectionWhere then
+      return
+    end
+    state.lastInjectionWhere = where
+    callJS("showInjection", "CHAT3 found a prompt injection in " .. where .. ".")
+  end, command)
+  if not task then
+    os.remove(path)
+    return
+  end
+  task:setWorkingDirectory(state.root)
+  state.injectionTask = task
+  if not task:start() then
+    state.injectionTask = nil
+    os.remove(path)
+  end
+end
+
+startInjectionTimer = function()
+  if state.injectionTimer then
+    return
+  end
+  state.injectionTimer = hs.timer.doEvery(180, function()
+    if state.webview then
+      checkInjection()
+    end
+  end)
+end
+
 local function closePopup()
   local view = state.webview
   rememberFrame(view)
+  saveCurrentChat()
   state.webview = nil
   state.userContent = nil
   state.pageReady = false
   state.pendingJS = {}
   cancelWork()
+  clearChatState()
   if view then
     pcall(function() view:delete() end)
   end
@@ -278,7 +449,7 @@ local function allowedModel(value)
   if type(state.model) == "string" and allowed[state.model] then
     return state.model
   end
-  return "gpt-6-astra"
+  return "fast"
 end
 
 local function appendModel(args, value)
@@ -307,11 +478,20 @@ local function onWebMessage(message)
     M.openLibrary()
   elseif body.action == "ocr" then
     M.copyText()
+  elseif body.action == "human" then
+    state.human = body.human == true
+  elseif body.action == "chats" then
+    M.showChats()
+  elseif body.action == "load-chat" then
+    M.loadChat(tostring(body.id or ""))
+  elseif body.action == "new-chat" then
+    M.newChat()
   elseif body.action == "model" then
     local nextModel = allowedModel(body.model)
     if nextModel ~= state.model then
       state.model = nextModel
       state.responseId = nil
+      saveCurrentChat()
     end
   end
 end
@@ -378,7 +558,7 @@ local function ensurePopup(screen)
   if state.webview then
     state.webview:show()
     state.webview:bringToFront(false)
-    callJS("setModel", state.model or "gpt-6-astra")
+    callJS("setModel", state.model or "fast")
     return
   end
 
@@ -419,11 +599,13 @@ local function ensurePopup(screen)
     end
     if action == "closing" and state.webview == view then
       rememberFrame(view)
+      saveCurrentChat()
       state.webview = nil
       state.userContent = nil
       state.pageReady = false
       state.pendingJS = {}
       cancelWork()
+      clearChatState()
     end
   end)
   view:policyCallback(function(kind, _, details)
@@ -450,8 +632,10 @@ local function ensurePopup(screen)
   state.webview = view
   state.pageReady = false
   state.pendingJS = {}
+  state.model = "fast"
   view:html(html)
-  callJS("setModel", state.model or "gpt-6-astra")
+  callJS("setModel", "fast")
+  startInjectionTimer()
   view:show()
   view:bringToFront(false)
 
@@ -470,11 +654,13 @@ end
 
 local function presentError(screen, message)
   state.busy = false
+  rememberMessage("error", redact(message))
   ensurePopup(screen or hs.mouse.getCurrentScreen() or hs.screen.mainScreen())
   callJS("showError", redact(message))
+  saveCurrentChat()
 end
 
-local function decodeResult(stdout)
+decodeResult = function(stdout)
   if type(stdout) ~= "string" then
     return nil
   end
@@ -520,16 +706,26 @@ local function applyResult(session, stdOut, stdErr)
     if detail == "" then
       detail = "The assistant closed without a result."
     end
+    rememberMessage("error", "The assistant returned an unexpected response. " .. detail)
     callJS("showError", "The assistant returned an unexpected response. " .. detail)
+    saveCurrentChat()
     return
   end
   if payload.ok then
     state.responseId = payload.response_id or ""
+    rememberMessage("assistant", tostring(payload.text or ""))
     callJS("showAnswer", tostring(payload.text or ""))
+    saveCurrentChat()
+    state.turns = (state.turns or 0) + 1
+    if state.turns % 3 == 0 then
+      checkInjection()
+    end
     log.i("request finished")
   else
     log.i("request failed: " .. tostring(payload.code))
+    rememberMessage("error", redact(payload.error or "The request failed."))
     callJS("showError", redact(payload.error or "The request failed."))
+    saveCurrentChat()
   end
 end
 
@@ -808,6 +1004,8 @@ function M.captureAgain(note, model, human)
     if note ~= "" then
       label = label .. "\n\n" .. note
     end
+    state.human = human == true
+    rememberMessage("user", label)
     local args = {
       "analyze",
       "--image",
@@ -867,6 +1065,8 @@ function M.followup(text, model, human)
   state.busy = true
   state.session = state.session + 1
   local session = state.session
+  state.human = human == true
+  rememberMessage("user", text)
   callJS("addUser", text)
   local args = {
     "followup",
@@ -884,6 +1084,57 @@ function M.followup(text, model, human)
     table.insert(args, state.responseId)
   end
   runPython(session, args)
+end
+
+function M.showChats()
+  if state.busy then
+    callJS("flash", "A request is already running.")
+    return
+  end
+  saveCurrentChat()
+  local payload, err = runChats({ "list" })
+  if not payload then
+    callJS("flash", err or "Saved chats could not be listed.")
+    return
+  end
+  callJS("showChats", hs.json.encode({ chats = payload.chats or {} }) or '{"chats":[]}')
+end
+
+function M.loadChat(chatId)
+  if state.busy then
+    callJS("flash", "A request is already running.")
+    return
+  end
+  chatId = tostring(chatId or "")
+  if chatId == "" then
+    return
+  end
+  saveCurrentChat()
+  local payload, err = runChats({ "load", "--id", chatId })
+  if not payload or type(payload.chat) ~= "table" then
+    callJS("flash", err or "That chat could not be loaded.")
+    return
+  end
+  local chat = payload.chat
+  state.chatId = chat.id
+  state.messages = type(chat.messages) == "table" and chat.messages or {}
+  state.responseId = chat.response_id or ""
+  state.model = allowedModel(chat.model)
+  state.human = chat.human == true
+  state.turns = 0
+  state.lastInjectionWhere = nil
+  callJS("restoreChat", hs.json.encode(chat) or "{}")
+end
+
+function M.newChat()
+  if state.busy then
+    callJS("flash", "A request is already running.")
+    return
+  end
+  saveCurrentChat()
+  clearChatState()
+  callJS("clearChat")
+  callJS("setModel", state.model or "fast")
 end
 
 function M.show(force)

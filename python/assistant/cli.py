@@ -25,8 +25,18 @@ from assistant.human import (
     search_prompt,
     transcript_from_chat2,
 )
+from assistant.chats import list_chats, load_chat, save_chat
+from assistant.injection import CHAT3_INSTRUCTIONS, injection_prompt, parse_injection_reply
 from assistant.library import serve_library
-from assistant.config import choice_runtime, load_config
+from assistant.writing import (
+    TOPIC_INSTRUCTIONS,
+    lookup_writing,
+    list_topics,
+    save_prompt,
+    extracted_writing,
+    topic_prompt,
+)
+from assistant.config import FAST_CHOICE, choice_runtime, load_config
 from assistant.errors import AssistantError, sanitize
 from assistant.images import prepare_image
 from assistant.ocr import read_image
@@ -74,6 +84,43 @@ def _local_context(config: dict[str, Any], workspace: ClassWorkspace | None) -> 
         return workspace.dispatch(name, arguments)
 
     return instructions, tools, execute
+
+
+def _collect_prompt(
+    *,
+    config: dict[str, Any],
+    openai_client: Any,
+    chosen: str,
+    service_tier: str,
+    user_text: str,
+    previous_id: str = "",
+    data_url: str = "",
+) -> None:
+    """CHAT2 keeps only the user's own writing and saves it under a topic. A save failure does not stop the reply."""
+    prompt = (user_text or "").strip()
+    if not prompt:
+        return
+    classes_root = resolved_classes_dir(config)
+    try:
+        payload = api.build_followup_request(
+            model=chosen,
+            instructions=TOPIC_INSTRUCTIONS,
+            text=topic_prompt(prompt),
+            max_output_tokens=4000,
+            reasoning={"effort": "low"},
+            service_tier=service_tier,
+        )
+        raw, _topic_id = api.complete(openai_client, payload)
+        label, writing = extracted_writing(raw)
+    except Exception as exc:  # noqa: BLE001 — collection must not block the visible reply
+        sys.stderr.write(sanitize(str(exc))[:300] + "\n")
+        return
+    if not writing:
+        return
+    try:
+        save_prompt(classes_root, writing, label)
+    except Exception as exc:  # noqa: BLE001 — collection must not block the visible reply
+        sys.stderr.write(sanitize(str(exc))[:300] + "\n")
 
 
 def _finish(text: str, response_id: str, workspace: ClassWorkspace | None) -> dict[str, Any]:
@@ -184,38 +231,76 @@ def analyze(
 ) -> dict[str, Any]:
     config = load_config(config_path)
     chosen, reasoning, service_tier = choice_runtime(config["model"], model)
-    data, mime = prepare_image(
-        image,
-        max_edge=config["image_max_edge"],
-        quality=config["jpeg_quality"],
-        keep=keep_image,
-    )
+    fast = (model or "").strip() == FAST_CHOICE
+    screen_text = ""
+    data_url = ""
+    if fast:
+        screen_text = read_image(image, keep=keep_image).strip()
+        if not screen_text:
+            raise AssistantError("ocr_error", "No text found on the screenshot.")
+    else:
+        data, mime = prepare_image(
+            image,
+            max_edge=config["image_max_edge"],
+            quality=config["jpeg_quality"],
+            keep=keep_image,
+        )
+        data_url = api.image_data_url(data, mime)
     workspace = _class_workspace(config)
     instructions, tools, execute = _local_context(config, workspace)
     output_tokens = max(config["max_output_tokens"], CLASS_OUTPUT_TOKENS)
     api_key = resolve_api_key()
     openai_client = api.make_client(api_key, max(config["timeout_seconds"], 300))
-    data_url = api.image_data_url(data, mime)
     continued = (previous_id or "").strip()
-    if continued:
+    _collect_prompt(
+        config=config,
+        openai_client=openai_client,
+        chosen=chosen,
+        service_tier=service_tier,
+        user_text=note,
+        previous_id=continued,
+        data_url=data_url,
+    )
+    if fast:
+        prompt = api.screenshot_text_prompt(
+            config["user_prompt"],
+            note,
+            screen_text,
+            continued=bool(continued),
+        )
+    elif continued:
         prompt = api.continue_image_prompt(note)
     else:
         prompt = api.analyze_prompt(config["user_prompt"], note)
     transcript = ""
     if human:
+        conversation_text = note
+        if screen_text:
+            conversation_text = (note + "\n\n" + screen_text).strip()
         transcript = _podcast_transcript(
             config=config,
             openai_client=openai_client,
             chosen=chosen,
             reasoning=reasoning,
             service_tier=service_tier,
-            conversation_text=note,
+            conversation_text=conversation_text,
             previous_id=continued,
             data_url=data_url,
         )
         prompt = human_prompt(prompt, transcript)
         instructions = human_instructions(instructions)
-    if continued:
+    if fast:
+        payload = api.build_followup_request(
+            model=chosen,
+            instructions=instructions,
+            previous_response_id=continued,
+            text=prompt,
+            max_output_tokens=output_tokens,
+            tools=tools,
+            reasoning=reasoning,
+            service_tier=service_tier,
+        )
+    elif continued:
         payload = api.build_continue_image_request(
             model=chosen,
             instructions=instructions,
@@ -276,6 +361,14 @@ def followup(
     api_key = resolve_api_key()
     openai_client = api.make_client(api_key, max(config["timeout_seconds"], 300))
     continued = previous_id.strip() if previous_id else ""
+    _collect_prompt(
+        config=config,
+        openai_client=openai_client,
+        chosen=chosen,
+        service_tier=service_tier,
+        user_text=message,
+        previous_id=continued,
+    )
     transcript = ""
     if human:
         transcript = _podcast_transcript(
@@ -315,6 +408,35 @@ def followup(
             output_tokens=output_tokens,
         )
     return _finish(answer, response_id, workspace)
+
+
+def check_injection(chat_file: Path, config_path: Path | None) -> dict[str, Any]:
+    """CHAT3 reads the current popup chat and reports a prompt injection if it finds one."""
+    try:
+        payload = json.loads(chat_file.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise AssistantError("bad_request", "The chat file could not be read.") from exc
+    messages = payload.get("messages") if isinstance(payload, dict) else None
+    if not isinstance(messages, list):
+        raise AssistantError("bad_request", "The chat file needs a list of messages.")
+    prompt = injection_prompt(messages)
+    if not prompt:
+        return {"ok": True, "injection": False, "where": ""}
+    config = load_config(config_path)
+    chosen, reasoning, service_tier = choice_runtime(config["model"], "fast")
+    api_key = resolve_api_key()
+    openai_client = api.make_client(api_key, max(config["timeout_seconds"], 300))
+    request = api.build_followup_request(
+        model=chosen,
+        instructions=CHAT3_INSTRUCTIONS,
+        text=prompt,
+        max_output_tokens=400,
+        reasoning=reasoning,
+        service_tier=service_tier,
+    )
+    raw, _chat3_id = api.complete(openai_client, request)
+    parsed = parse_injection_reply(raw)
+    return {"ok": True, "injection": parsed["injection"], "where": parsed["where"]}
 
 
 def ocr(image: Path) -> dict[str, Any]:
@@ -396,6 +518,28 @@ def build_parser() -> argparse.ArgumentParser:
     add_parser.add_argument("--term", default="")
     add_parser.add_argument("--instructor", default="")
     add_parser.add_argument("--schedule", default="")
+
+    writing_parser = subparsers.add_parser("writing", help="Look up prompts saved by topic")
+    writing_parser.add_argument("--config")
+    writing_sub = writing_parser.add_subparsers(dest="writing_command", required=True)
+    writing_sub.add_parser("list", help="List saved writing topics")
+    lookup_parser = writing_sub.add_parser("lookup", help="Show saved prompts for one topic")
+    lookup_parser.add_argument("--topic", required=True)
+
+    chats_parser = subparsers.add_parser("chats", help="Save and load previous popup chats")
+    chats_parser.add_argument("--config")
+    chats_sub = chats_parser.add_subparsers(dest="chats_command", required=True)
+    chats_sub.add_parser("list", help="List saved chats")
+    load_parser = chats_sub.add_parser("load", help="Load one saved chat")
+    load_parser.add_argument("--id", required=True)
+    save_parser = chats_sub.add_parser("save", help="Save the current chat from a JSON file")
+    save_parser.add_argument("--file", required=True)
+
+    injection_parser = subparsers.add_parser("injection", help="CHAT3 checks a popup chat for prompt injections")
+    injection_parser.add_argument("--config")
+    injection_sub = injection_parser.add_subparsers(dest="injection_command", required=True)
+    check_parser = injection_sub.add_parser("check", help="Check one chat transcript")
+    check_parser.add_argument("--file", required=True)
     return parser
 
 
@@ -425,6 +569,48 @@ def run_classes(args: argparse.Namespace) -> int:
     raise AssistantError("bad_request", "Unknown classes command.")
 
 
+def run_writing(args: argparse.Namespace) -> int:
+    config = load_config(_config_path(getattr(args, "config", None)))
+    root = resolved_classes_dir(config)
+    if args.writing_command == "list":
+        json.dump({"ok": True, "topics": list_topics(root)}, sys.stdout, ensure_ascii=False)
+        sys.stdout.write("\n")
+        return 0
+    if args.writing_command == "lookup":
+        samples = lookup_writing(root, args.topic)
+        json.dump(
+            {"ok": True, "topic": args.topic, "samples": samples},
+            sys.stdout,
+            ensure_ascii=False,
+        )
+        sys.stdout.write("\n")
+        return 0
+    raise AssistantError("bad_request", "Unknown writing command.")
+
+
+def run_chats(args: argparse.Namespace) -> int:
+    config = load_config(_config_path(getattr(args, "config", None)))
+    root = resolved_classes_dir(config)
+    if args.chats_command == "list":
+        json.dump({"ok": True, "chats": list_chats(root)}, sys.stdout, ensure_ascii=False)
+        sys.stdout.write("\n")
+        return 0
+    if args.chats_command == "load":
+        json.dump({"ok": True, "chat": load_chat(root, args.id)}, sys.stdout, ensure_ascii=False)
+        sys.stdout.write("\n")
+        return 0
+    if args.chats_command == "save":
+        path = Path(args.file).expanduser()
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise AssistantError("bad_request", "The chat file could not be read.") from exc
+        json.dump({"ok": True, "chat": save_chat(root, payload)}, sys.stdout, ensure_ascii=False)
+        sys.stdout.write("\n")
+        return 0
+    raise AssistantError("bad_request", "Unknown chats command.")
+
+
 def main(argv: list[str] | None = None) -> int:
     try:
         args = build_parser().parse_args(argv)
@@ -451,6 +637,19 @@ def main(argv: list[str] | None = None) -> int:
             except AssistantError as exc:
                 sys.stderr.write(exc.message + "\n")
                 return 1
+        elif args.command == "writing":
+            try:
+                return run_writing(args)
+            except AssistantError as exc:
+                sys.stderr.write(exc.message + "\n")
+                return 1
+        elif args.command == "chats":
+            try:
+                return run_chats(args)
+            except AssistantError as exc:
+                return emit_error(exc)
+        elif args.command == "injection":
+            payload = check_injection(Path(args.file).expanduser(), config_path)
         else:
             raise AssistantError("bad_request", "Unknown command.")
         return emit(payload)

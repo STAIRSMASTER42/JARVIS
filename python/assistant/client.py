@@ -116,6 +116,22 @@ def continue_image_prompt(note: str = "") -> str:
     return cleaned + "\n\n" + CONTINUE_IMAGE_PROMPT
 
 
+def screenshot_text_prompt(
+    user_prompt: str,
+    note: str,
+    screen_text: str,
+    continued: bool = False,
+) -> str:
+    """Fast screenshot prompt: local OCR text, plus any note the user typed."""
+    parts: list[str] = []
+    cleaned = note.strip()
+    if cleaned:
+        parts.append(cleaned)
+    parts.append("Text read from the screenshot:\n" + screen_text.strip())
+    parts.append(CONTINUE_IMAGE_PROMPT if continued else user_prompt)
+    return "\n\n".join(parts)
+
+
 def build_continue_image_request(
     *,
     model: str,

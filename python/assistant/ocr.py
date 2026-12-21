@@ -31,6 +31,16 @@ def _unlink(path: Path) -> None:
         pass
 
 
+def _run_tesseract(command: list[str]) -> subprocess.CompletedProcess[str]:
+    completed = subprocess.run(command, capture_output=True, timeout=30, check=False)
+    return subprocess.CompletedProcess(
+        completed.args,
+        completed.returncode,
+        (completed.stdout or b"").decode("utf-8", "replace"),
+        (completed.stderr or b"").decode("utf-8", "replace"),
+    )
+
+
 def _read(binary: str, path: Path, mode: str, runner: Runner) -> str:
     completed = runner([binary, str(path), "stdout", "--psm", mode, "--oem", "3"])
     text = (completed.stdout or "").strip()
@@ -40,18 +50,19 @@ def _read(binary: str, path: Path, mode: str, runner: Runner) -> str:
     return text
 
 
-def read_image(path: Path, runner: Runner | None = None) -> str:
-    """Return the words in an image. The image is deleted either way."""
+def read_image(path: Path, runner: Runner | None = None, keep: bool = False) -> str:
+    """Return the words in an image. The image is deleted unless keep is true."""
     binary = find_tesseract()
     try:
         if not path.is_file() or path.stat().st_size < 32:
             raise AssistantError("ocr_error", "The screenshot was empty.")
         if not binary:
             raise AssistantError("ocr_error", _MISSING)
-        run = runner or (lambda command: subprocess.run(command, capture_output=True, text=True, timeout=30, check=False))
+        run = runner or _run_tesseract
         text = _read(binary, path, "6", run)
         if not text:
             text = _read(binary, path, "11", run)
         return text
     finally:
-        _unlink(path)
+        if not keep:
+            _unlink(path)

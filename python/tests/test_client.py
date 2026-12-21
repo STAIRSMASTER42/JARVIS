@@ -11,6 +11,7 @@ from assistant.client import (
     analyze_prompt,
     build_continue_image_request,
     continue_image_prompt,
+    screenshot_text_prompt,
     build_followup_request,
     complete,
     complete_with_tools,
@@ -105,6 +106,11 @@ class ClientTests(unittest.TestCase):
     def test_continue_prompt_includes_the_text_box(self) -> None:
         self.assertEqual(continue_image_prompt("  "), CONTINUE_IMAGE_PROMPT)
         prompt = continue_image_prompt("  Answer question 3  ")
+        fast = screenshot_text_prompt("Look at this screenshot.", "Answer question 3", "Question 3. Voting")
+        self.assertIn("Answer question 3", fast)
+        self.assertIn("Text read from the screenshot:\nQuestion 3. Voting", fast)
+        self.assertIn("Look at this screenshot.", fast)
+        self.assertNotIn("data:image", fast)
         self.assertTrue(prompt.startswith("Answer question 3\n\n"))
         self.assertIn(CONTINUE_IMAGE_PROMPT, prompt)
 

@@ -41,47 +41,13 @@ CHAT2_INSTRUCTIONS = (
     f"If you cannot find a public transcript page, reply with exactly {NO_TRANSCRIPT}."
 )
 
-HUMAN_GUIDANCE = (
-    "Human mode is on. Ignore the academic voice in these instructions and any earlier tone in this chat. "
-    "The latest user message includes a podcast transcript sample. That sample is the style authority. "
-    "Write the draft as spoken words from that same conversation. "
-    "Follow its tone, wording, and flow as closely as possible. "
-    "Match its sentence length, fragments, questions, run-on sentences, fillers, false starts, "
-    "jokes, asides, repetitions, and transitions. "
-    "Use the same kinds of phrases the sample uses. "
-    "If the sample is loose and conversational, the draft must be loose and conversational. "
-    "Do not polish the draft into formal essay English. "
-    "Do not turn it into a tidy thesis-and-paragraphs student paper. "
-    "Do not fall back to a concise academic voice. "
-    "Keep the facts of the assignment and answer what was asked, but say it in that spoken style. "
-    "The short comment before the essay can stay brief. "
-    "The writing between ---essay--- and ---end--- must follow the sample."
-)
+HUMAN_TONE = "try to sound human by following this conversational tone in your post"
 
-_STYLE_INSTRUCTION = (
-    "and follow the tone verbage and flow of this text as closely as possible when drafting. "
-    "Write the draft as spoken words in this same voice. "
-    "Copy this sample's wording, rhythm, sentence length, fillers, false starts, jokes, asides, "
-    "questions, repetitions, and transitions. "
-    "Use its phrases. Do not clean it up into formal essay English. "
-    "Do not write a polished student paper:"
-)
+HUMAN_GUIDANCE = HUMAN_TONE
 
-HUMAN_RESTYLE = (
-    "You rewrite a school draft so it sounds like the podcast sample. "
-    "The sample is the style authority. "
-    "Follow its tone, wording, and flow as closely as possible. "
-    "Match its sentence length, fragments, questions, run-on sentences, fillers, false starts, "
-    "jokes, asides, repetitions, and transitions. "
-    "Use the same kinds of phrases the sample uses. "
-    "If the sample is loose and conversational, the rewrite must be loose and conversational. "
-    "Do not keep a tidy thesis-and-paragraphs student paper. "
-    "Do not polish the rewrite into formal essay English. "
-    "Keep the same position, facts, and answers to the assignment. "
-    "Keep a short comment, then a line that is exactly ---essay---, then the rewritten draft, "
-    "then a line that is exactly ---end---. "
-    "The writing between those lines is plain text."
-)
+_STYLE_INSTRUCTION = HUMAN_TONE
+
+HUMAN_RESTYLE = HUMAN_TONE
 
 _CONCISE_LINE = "Keep the reply concise, and name any file or folder you create, change, or delete."
 _CHROME = re.compile(
@@ -265,7 +231,7 @@ def looks_spoken(sample: str) -> bool:
 
 
 def human_instructions(base: str) -> str:
-    """CHAT1 instructions for Human mode: keep the school rules, drop the concise academic voice."""
+    """CHAT1 instructions for Human mode: keep the school rules and ask it to follow the sample tone."""
     cleaned = (base or "").replace(
         _CONCISE_LINE,
         "Name any file or folder you create, change, or delete.",
@@ -309,28 +275,13 @@ def human_prompt(user_text: str, transcript: str) -> str:
     sample = transcript_sample(transcript)
     request = user_text.strip()
     if request:
-        lead = f"{request} {_STYLE_INSTRUCTION}"
+        lead = f"{request}\n\n{_STYLE_INSTRUCTION}"
     else:
-        lead = (
-            "Follow the tone verbage and flow of this text as closely as possible when drafting. "
-            "Write the draft as spoken words in this same voice. "
-            "Copy this sample's wording, rhythm, sentence length, fillers, false starts, jokes, asides, "
-            "questions, repetitions, and transitions. "
-            "Use its phrases. Do not clean it up into formal essay English. "
-            "Do not write a polished student paper:"
-        )
-    return f"{lead}\n\nSTYLE SAMPLE:\n{sample}"
+        lead = _STYLE_INSTRUCTION
+    return f"{lead}\n\n{sample}"
 
 
 def human_restyle_prompt(draft: str, transcript: str) -> str:
     """Ask for a second pass that sticks closer to the podcast sample."""
     sample = transcript_sample(transcript)
-    return (
-        "Rewrite this draft so it follows the style sample as closely as possible. "
-        "Match the sample's tone, wording, and flow. "
-        "Match its sentence length, fragments, questions, fillers, false starts, jokes, asides, "
-        "repetitions, and transitions. "
-        "Do not keep a tidy student-essay structure unless the sample sounds like that. "
-        "Keep the same position, facts, and answers.\n\n"
-        f"STYLE SAMPLE:\n{sample}\n\nDRAFT:\n{(draft or '').strip()}"
-    )
+    return f"{HUMAN_TONE}\n\n{sample}\n\n{(draft or '').strip()}"
